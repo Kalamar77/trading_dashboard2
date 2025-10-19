@@ -113,10 +113,10 @@ def extract_timeframe_from_comment(comment):
         ('H4', '4H'), ('4H', '4H'),
         ('H6', '6H'), ('6H', '6H'),
         ('H8', '8H'), ('8H', '8H'),
-        ('M30', '30m'), ('30M', '30m'),
-        ('M15', '15m'), ('15M', '15m'),
-        ('M5', '5m'), ('5M', '5m'),
-        ('M1', '1m'), ('1M', '1m'),
+        ('M30', '30M'), ('30M', '30M'),  
+        ('M15', '15M'), ('15M', '15M'),  
+        ('M5', '5M'), ('5M', '5M'),      
+        ('M1', '1M'), ('1M', '1M'),      
         ('D1', '1D'), ('1D', '1D'),
         ('W1', 'W1'),
         ('MN', 'MN'),
@@ -1568,25 +1568,61 @@ def max_dd_year():
             print("   ⚠️ No hay datos, retornando 0")
             return jsonify({'max_dd': 0, 'year': year})
         
-        # Calcular drawdown
-        df['cumulative'] = df['profit'].cumsum()
+        # PASO 1: Calcular el balance inicial del período
+        capital_inicial = 100000
+        
+        # Si no es "all" years, necesitamos el balance al inicio del año
+        if year != 'all':
+            # Obtener trades anteriores al año filtrado para calcular balance inicial
+            conn = sqlite3.connect('trading_data.db')
+            query_prev = 'SELECT profit FROM trades WHERE close_time < ? '
+            params_prev = [f'{year}-01-01']
+            
+            # Aplicar los mismos filtros a trades históricos
+            if source != 'all':
+                query_prev += ' AND source = ?'
+                params_prev.append(source)
+            if symbol != 'all':
+                query_prev += ' AND symbol = ?'
+                params_prev.append(symbol)
+            if timeframe != 'all':
+                query_prev += ' AND timeframe = ?'
+                params_prev.append(timeframe)
+            if magic_number != 'all':
+                query_prev += ' AND magic_number = ?'
+                params_prev.append(int(magic_number))
+            if trade_type != 'all':
+                query_prev += ' AND type = ?'
+                params_prev.append(trade_type)
+                
+            df_prev = pd.read_sql_query(query_prev, conn, params=params_prev)
+            conn.close()
+            
+            # Balance inicial = capital + profits anteriores
+            balance_inicio_periodo = capital_inicial + df_prev['profit'].sum()
+            print(f"   💰 Balance al inicio del período: ${balance_inicio_periodo:.2f}")
+        else:
+            balance_inicio_periodo = capital_inicial
+            print(f"   💰 Capital inicial: ${balance_inicio_periodo:.2f}")
+        
+        # PASO 2: Calcular equity curve desde el balance inicial del período
+        df['cumulative'] = balance_inicio_periodo + df['profit'].cumsum()
         df['running_max'] = df['cumulative'].cummax()
         df['drawdown'] = df['cumulative'] - df['running_max']
         
         max_dd_abs = abs(df['drawdown'].min())
         
-        # Calcular Max DD como PORCENTAJE
-        capital_inicial = 100000
-        max_dd_percent = (max_dd_abs / capital_inicial * 100) if capital_inicial > 0 else 0
+        # PASO 3: Calcular Max DD como PORCENTAJE del PICO MÁXIMO (FÓRMULA CORRECTA)
+        pico_maximo = df['running_max'].max()
+        max_dd_percent = (max_dd_abs / pico_maximo * 100) if pico_maximo > 0 else 0
         
         print(f"   📉 Equity final: ${df['cumulative'].iloc[-1]:.2f}")
-        print(f"   📉 Max equity: ${df['running_max'].max():.2f}")
+        print(f"   📈 Pico máximo del período: ${pico_maximo:.2f}")
         print(f"   💵 Max DD (absoluto): ${max_dd_abs:.2f}")
-        print(f"   📊 Capital inicial estimado: ${capital_inicial:.2f}")
-        print(f"   ✅ Max DD (porcentaje): {max_dd_percent:.2f}%")
+        print(f"   ✅ Max DD (porcentaje): {max_dd_percent:.2f}% del pico")
         
         return jsonify({
-            'max_dd': round(max_dd_percent, 2),  # ← AHORA ES PORCENTAJE
+            'max_dd': round(max_dd_percent, 2),
             'year': year
         })
         
@@ -2022,18 +2058,60 @@ def get_portfolio_max_dd_year():
         combined_df = pd.concat(all_trades, ignore_index=True)
         combined_df = combined_df.sort_values('Close time')
         
-        # Calcular drawdown
-        combined_df['cumulative'] = combined_df['Profit/Loss'].cumsum()
+        # PASO 1: Calcular balance inicial del período
+        capital_inicial = 100000
+        
+        if year != 'all':
+            # Obtener trades anteriores al año para calcular balance inicial
+            all_prev_trades = []
+            for _, row in df_eas.iterrows():
+                filepath = os.path.join(UPLOAD_FOLDER, row['filename'])
+                if os.path.exists(filepath):
+                    try:
+                        df = pd.read_csv(filepath, sep=';', encoding='utf-8')
+                        if 'Profit/Loss' not in df.columns:
+                            df = pd.read_csv(filepath, sep=',', encoding='utf-8')
+                        
+                        df.columns = df.columns.str.strip().str.replace('"', '')
+                        
+                        if 'Close time' in df.columns and 'Profit/Loss' in df.columns:
+                            df['Close time'] = pd.to_datetime(df['Close time'], errors='coerce')
+                            df['Profit/Loss'] = pd.to_numeric(df['Profit/Loss'], errors='coerce')
+                            df = df.dropna(subset=['Close time', 'Profit/Loss'])
+                            
+                            # Trades anteriores al año
+                            df_prev = df[df['Close time'] < f'{year}-01-01']
+                            if not df_prev.empty:
+                                all_prev_trades.append(df_prev[['Close time', 'Profit/Loss']])
+                    except:
+                        continue
+            
+            # Calcular balance al inicio del período
+            balance_inicio_periodo = capital_inicial
+            if all_prev_trades:
+                prev_combined = pd.concat(all_prev_trades, ignore_index=True)
+                balance_inicio_periodo = capital_inicial + prev_combined['Profit/Loss'].sum()
+                print(f"   💰 Balance portfolio al inicio del período: ${balance_inicio_periodo:.2f}")
+            else:
+                print(f"   💰 No hay trades anteriores, usando capital inicial: ${capital_inicial:.2f}")
+        else:
+            balance_inicio_periodo = capital_inicial
+            print(f"   💰 Capital inicial: ${balance_inicio_periodo:.2f}")
+        
+        # PASO 2: Calcular equity curve desde el balance inicial del período
+        combined_df['cumulative'] = balance_inicio_periodo + combined_df['Profit/Loss'].cumsum()
         combined_df['running_max'] = combined_df['cumulative'].cummax()
         combined_df['drawdown'] = combined_df['cumulative'] - combined_df['running_max']
         
         max_dd_abs = abs(combined_df['drawdown'].min())
         
-        # Calcular como porcentaje
-        capital_inicial = 100000  # Capital real de la cuenta
-        max_dd_percent = (max_dd_abs / capital_inicial * 100) if capital_inicial > 0 else 0
+        # PASO 3: Calcular como porcentaje del PICO MÁXIMO (FÓRMULA CORRECTA)
+        pico_maximo = combined_df['running_max'].max()
+        max_dd_percent = (max_dd_abs / pico_maximo * 100) if pico_maximo > 0 else 0
         
-        print(f"   ✅ Max DD: {max_dd_percent:.2f}%")
+        print(f"   📈 Pico máximo del portfolio: ${pico_maximo:.2f}")
+        print(f"   💵 Max DD absoluto: ${max_dd_abs:.2f}")
+        print(f"   ✅ Max DD: {max_dd_percent:.2f}% del pico")
         
         return jsonify({
             'max_dd': round(max_dd_percent, 2),
@@ -2051,11 +2129,14 @@ def get_portfolio_ea_monthly():
     """Análisis mensual por EA"""
     try:
         magic_numbers = request.args.get('magic_numbers', '')
+        year = request.args.get('year', str(datetime.now().year))  # AÑADIDO: Recibir el año
         
         if not magic_numbers:
             return jsonify([])
         
         magic_list = [int(m.strip()) for m in magic_numbers.split(',')]
+        
+        print(f"\n📊 Análisis mensual portfolio - Año: {year}")  # AÑADIDO: Log para debug
         
         result = []
         
@@ -2088,6 +2169,11 @@ def get_portfolio_ea_monthly():
                 df['Close time'] = pd.to_datetime(df['Close time'], errors='coerce')
                 df['Profit/Loss'] = pd.to_numeric(df['Profit/Loss'], errors='coerce')
                 df = df.dropna(subset=['Close time', 'Profit/Loss'])
+                
+                # AÑADIDO: Filtrar por año antes de agrupar
+                if year != 'all':
+                    df = df[df['Close time'].dt.year == int(year)]
+                    print(f"   EA {magic}: {len(df)} trades en año {year}")
                 
                 df['month'] = df['Close time'].dt.strftime('%b').str.upper()
                 

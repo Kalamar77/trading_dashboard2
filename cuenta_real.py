@@ -102,17 +102,17 @@ def upload_cuenta_real_csv():
         df = pd.read_csv(filepath, sep=';', encoding='utf-8')
         
         # Limpiar nombres de columnas
-        df.columns = df.columns.str.strip()
+        df.columns = df.columns.str.strip().str.title()
         
         print(f"📊 Columnas encontradas: {df.columns.tolist()}")
         
         # Verificar que existe la columna de fecha
-        if 'Close date' not in df.columns:
-            return jsonify({'error': 'CSV no tiene columna "Close date"', 'success': False}), 400
+        if 'Close Date' not in df.columns:
+            return jsonify({'error': 'CSV no tiene columna "Close Date"', 'success': False}), 400
         
         # Convertir fechas
-        df['Close date'] = pd.to_datetime(df['Close date'], format='%d/%m/%Y', errors='coerce')
-        df = df.dropna(subset=['Close date'])
+        df['Close Date'] = pd.to_datetime(df['Close Date'], format='%d/%m/%Y', errors='coerce')
+        df = df.dropna(subset=['Close Date'])
         
         # Convertir numéricos
         numeric_cols = ['Lots', 'Open price', 'Close price', 'Profit', 'Swap', 'Commission', 'Net profit', 'T/P', 'S/L', 'Pips']
@@ -122,8 +122,8 @@ def upload_cuenta_real_csv():
         
         total_trades = len(df)
         net_profit = df['Net profit'].sum()
-        first_date = df['Close date'].min().strftime('%Y-%m-%d')
-        last_date = df['Close date'].max().strftime('%Y-%m-%d')
+        first_date = df['Close Date'].min().strftime('%Y-%m-%d')
+        last_date = df['Close Date'].max().strftime('%Y-%m-%d')
         
         # Guardar en BD
         conn = sqlite3.connect('trading_data.db')
@@ -156,7 +156,7 @@ def upload_cuenta_real_csv():
                       row.get('Open time', ''),
                       row.get('Close time', ''),
                       row.get('Open date', ''),
-                      row['Close date'].strftime('%Y-%m-%d'),
+                      row['Close Date'].strftime('%Y-%m-%d'),
                       row.get('Profit', 0),
                       row.get('Swap', 0),
                       row.get('Commission', 0),
@@ -264,16 +264,19 @@ def get_cuenta_real_stats():
         rr_ratio = (avg_win / avg_loss) if avg_loss > 0 else 0
         
         # Equity y Drawdown
-        df['cumulative'] = df['net_profit'].cumsum()
+        capital_inicial = 100000  # Capital inicial de la cuenta
+        df['cumulative'] = capital_inicial + df['net_profit'].cumsum()
         df['running_max'] = df['cumulative'].cummax()
         df['drawdown'] = df['cumulative'] - df['running_max']
         max_drawdown = df['drawdown'].min()
         max_drawdown_abs = abs(max_drawdown)
+        
+        # FÓRMULA CORRECTA: Max DD como porcentaje del PICO MÁXIMO
+        pico_maximo = df['running_max'].max()
+        max_dd_percent = (max_drawdown_abs / pico_maximo * 100) if pico_maximo > 0 else 0
+        
+        # RET/DD usando el profit neto vs drawdown absoluto
         ret_dd = (net_profit / max_drawdown_abs) if max_drawdown_abs > 0 else 0
-
-        # Max DD Porcentual
-        capital_inicial = 100000  # Capital real de la cuenta
-        max_dd_percent = (max_drawdown_abs / capital_inicial * 100) if capital_inicial > 0 else 0
         
         # SQN
         avg_pnl = df['net_profit'].mean()

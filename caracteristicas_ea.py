@@ -278,14 +278,15 @@ def upload_ea_csv():
                     
                     # Calcular drawdown
                     df_sorted = df.sort_values('Close time') if 'Close time' in df.columns else df
-                    df_sorted['cumulative'] = df_sorted['Profit/Loss'].cumsum()
+                    capital_inicial = 100000  # Capital inicial de la cuenta
+                    df_sorted['cumulative'] = capital_inicial + df_sorted['Profit/Loss'].cumsum()
                     df_sorted['running_max'] = df_sorted['cumulative'].cummax()
                     df_sorted['drawdown'] = df_sorted['cumulative'] - df_sorted['running_max']
                     max_drawdown_abs = abs(df_sorted['drawdown'].min())
 
-                    # Calcular Max DD como PORCENTAJE
-                    capital_inicial = 100000  # Capital real de la cuenta
-                    max_drawdown = (max_drawdown_abs / capital_inicial * 100) if capital_inicial > 0 else 0
+                    # FÓRMULA CORRECTA: Max DD como porcentaje del PICO MÁXIMO
+                    pico_maximo = df_sorted['running_max'].max()
+                    max_drawdown = (max_drawdown_abs / pico_maximo * 100) if pico_maximo > 0 else 0
                     
                     # Calcular Sharpe (simplificado)
                     profit_std = df['Profit/Loss'].std() if len(df) > 1 else 0
@@ -1251,18 +1252,28 @@ def get_ea_max_dd_year():
         combined_df = pd.concat(all_trades, ignore_index=True)
         combined_df = combined_df.sort_values('Close time')
         
-        # Calcular drawdown
-        combined_df['cumulative'] = combined_df['Profit/Loss'].cumsum()
+        # PASO 1: Calcular balance inicial del período para backtests
+        # En backtests generalmente empezamos desde capital inicial
+        capital_inicial = 100000
+        
+        # Si filtramos por año, podríamos necesitar el balance previo
+        # pero en backtests normalmente cada año se analiza independiente
+        # desde el capital inicial
+        
+        # PASO 2: Calcular equity curve
+        combined_df['cumulative'] = capital_inicial + combined_df['Profit/Loss'].cumsum()
         combined_df['running_max'] = combined_df['cumulative'].cummax()
         combined_df['drawdown'] = combined_df['cumulative'] - combined_df['running_max']
         
         max_dd_abs = abs(combined_df['drawdown'].min())
         
-        # Calcular como porcentaje
-        capital_inicial = 100000  # Capital real de la cuenta
-        max_dd_percent = (max_dd_abs / capital_inicial * 100) if capital_inicial > 0 else 0
+        # PASO 3: FÓRMULA CORRECTA - Max DD como porcentaje del PICO MÁXIMO
+        pico_maximo = combined_df['running_max'].max()
+        max_dd_percent = (max_dd_abs / pico_maximo * 100) if pico_maximo > 0 else 0
         
-        print(f"   ✅ Max DD (porcentaje): {max_dd_percent:.2f}%")
+        print(f"   📈 Pico máximo: ${pico_maximo:.2f}")
+        print(f"   💵 Max DD absoluto: ${max_dd_abs:.2f}")
+        print(f"   ✅ Max DD (porcentaje del pico): {max_dd_percent:.2f}%")
         
         return jsonify({
             'max_dd': round(max_dd_percent, 2),
@@ -1327,20 +1338,23 @@ def get_ea_max_dd_year_selected():
             conn.close()
             return jsonify({'max_dd': 0, 'year': year})
         
-        # Calcular drawdown
-        df['cumulative'] = df['Profit/Loss'].cumsum()
+        # Calcular equity curve con capital inicial
+        capital_inicial = 100000
+        df['cumulative'] = capital_inicial + df['Profit/Loss'].cumsum()
         df['running_max'] = df['cumulative'].cummax()
         df['drawdown'] = df['cumulative'] - df['running_max']
         
         max_dd_abs = abs(df['drawdown'].min())
         
-        # Calcular como porcentaje
-        capital_inicial = 100000  # Capital real de la cuenta
-        max_dd_percent = (max_dd_abs / capital_inicial * 100) if capital_inicial > 0 else 0
+        # FÓRMULA CORRECTA: Max DD como porcentaje del PICO MÁXIMO
+        pico_maximo = df['running_max'].max()
+        max_dd_percent = (max_dd_abs / pico_maximo * 100) if pico_maximo > 0 else 0
         
         conn.close()
         
-        print(f"   ✅ Max DD: {max_dd_percent:.2f}%")
+        print(f"   📈 Pico máximo: ${pico_maximo:.2f}")
+        print(f"   💵 Max DD absoluto: ${max_dd_abs:.2f}")
+        print(f"   ✅ Max DD: {max_dd_percent:.2f}% del pico")
         
         return jsonify({
             'max_dd': round(max_dd_percent, 2),

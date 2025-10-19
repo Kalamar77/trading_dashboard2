@@ -166,8 +166,9 @@ async function loadPortfolioData() {
         const drawdownData = await drawdownResponse.json();
         updatePortfolioDrawdownChart(drawdownData);
         
-        // Cargar análisis mensual por EA
-        const eaMonthlyResponse = await fetch(`/api/portfolio/ea-monthly?magic_numbers=${magicNumbers}`);
+        // Cargar análisis mensual por EA - AÑADIDO: pasar el año actual
+        const currentYear = new Date().getFullYear();
+        const eaMonthlyResponse = await fetch(`/api/portfolio/ea-monthly?magic_numbers=${magicNumbers}&year=${currentYear}`);
         const eaMonthlyData = await eaMonthlyResponse.json();
         updatePortfolioEAMonthlyTable(eaMonthlyData);
         
